@@ -30,27 +30,27 @@ const last=db.lastCursantes;
 const base=last?.students||[];
 $('snapshotInfo').textContent=base.length?`Base registrada: ${last.cycle} · ${base.length} cursantes. Debe corresponder al bimestre inmediatamente anterior al período que se desea proyectar.`:'Sin fotografía histórica: registre los cursantes antes de cerrar el bimestre.';
 const pre={5:4,7:2,8:6,16:3,18:3};
-function projectedCount(i,optimistic){
- return base.filter(old=>{
+function projectedBreakdown(i,optimistic){
+ let advancing=0,repeating=0;
+ for(const old of base){
   const current=db.students.find(s=>s.id===old.id);
-  if(!current||current.status!=='Vigente')return false;
-  // Use the latest known course states; the optimistic case assumes active NRC passes.
-  const states=current.courses.map((x,j)=>optimistic&&nrc(x)?'APR':x);
+  if(!current||current.status!=='Vigente')continue;
+  const states=current.courses.map(x=>optimistic&&nrc(x)?'APR':x);
   const target=states[i];
-  if(target!=='RPR'&&target!=='')return false;
+  if(target!=='RPR'&&target!=='')continue;
   const priorLevel=Math.max(0,...old.courses.map((x,j)=>nrc(x)?SUBJECTS[j][1]:0));
   const nextLevel=Math.min(10,priorLevel+1);
-  if(SUBJECTS[i][1]!==nextLevel&&target!=='RPR')return false;
-  return pre[i]===undefined||states[pre[i]]==='APR';
- }).length;
+  if(target!=='RPR'&&SUBJECTS[i][1]!==nextLevel)continue;
+  if(pre[i]!==undefined&&states[pre[i]]!=='APR')continue;
+  if(target==='RPR')repeating++;else advancing++;
+ }
+ const total=advancing+repeating;
+ return {advancing,repeating,total,sections:Math.ceil(total/50)};
 }
 $('demandGrid').innerHTML=SUBJECTS.map(([name,bim,credits,banner],i)=>{
- const conservative=projectedCount(i,false),optimistic=projectedCount(i,true);
- const secA=Math.ceil(conservative/50),secB=Math.ceil(optimistic/50);
- return `<div class="border rounded-lg p-3"><div class="text-xs text-blue-700">B${bim} · ${esc(banner)} · ${credits} créditos</div><strong>${esc(name)}</strong>
- <div class="mt-2 text-sm">Confirmado (solo APR): <b>${base.length?conservative:'—'} alumnos</b> · <b>${base.length?secA:'—'} secciones</b></div>
- <div class="mt-1 text-sm text-indigo-800">Proyectado (NRC → APR): <b>${base.length?optimistic:'—'} alumnos</b> · <b>${base.length?secB:'—'} secciones</b></div>
- <div class="text-xs text-slate-500 mt-2">Máximo 50 por sección. ${pre[i]===undefined?'':`Prerrequisito: ${esc(SUBJECTS[pre[i]][0])}.`}</div></div>`;
+ const a=projectedBreakdown(i,false),b=projectedBreakdown(i,true);
+ const show=(label,r)=>`<div class="mt-2 p-2 rounded bg-slate-50 text-sm"><strong>${label}</strong><div>Avance normal: ${base.length?r.advancing:'—'} · Repetición RPR: ${base.length?r.repeating:'—'}</div><div class="font-semibold">Total: ${base.length?r.total:'—'} estudiantes · ${base.length?r.sections:'—'} sección(es)</div></div>`;
+ return `<div class="border rounded-lg p-3"><div class="text-xs text-blue-700">B${bim} · ${esc(banner)} · ${credits} créditos</div><strong>${esc(name)}</strong>${show('Conservador · solo APR',a)}${show('Proyectado · NRC aprobados',b)}<div class="text-xs text-slate-500 mt-2">Capacidad: 50 por sección. ${pre[i]===undefined?'':`Prerrequisito: ${esc(SUBJECTS[pre[i]][0])}.`}</div></div>`;
 }).join('');}
 function renderStudents(){const q=$('search').value.toLowerCase(),st=$('filterStatus').value,co=$('filterCohort').value,al=$('filterAlert').value;const rows=db.students.filter(s=>(s.name+' '+s.id+' '+s.personal+' '+s.institutional).toLowerCase().includes(q)&&(!st||s.status===st)&&(!co||s.cohort===co)&&(!al||(al==='rpr'?s.courses.includes('RPR'):s.status==='Vigente'&&!s.courses.some(nrc))));$('studentRows').innerHTML=rows.map(s=>`<tr><td>${esc(s.id)}</td><td>${esc(s.name)}</td><td>${esc(s.status)}</td><td>${esc(s.cohort)}</td><td>${apr(s)}</td><td>${advance(s).toFixed(1)}%</td><td><div class="flex gap-1 min-w-[240px]" title="Cantidad APR por bimestre de la malla">${Array.from({length:10},(_,b)=>{const n=SUBJECTS.reduce((a,sub,i)=>a+(sub[1]===b+1&&s.courses[i]==='APR'?1:0),0);return `<span class="text-center rounded text-xs px-1 ${n?'bg-green-200 text-green-900':'bg-slate-100 text-slate-500'}" title="Bimestre ${b+1}: ${n} aprobadas">${n}</span>`}).join('')}</div></td><td><div class="flex gap-1"><button class="btn viewProgress" data-id="${esc(s.id)}">Ver y editar malla</button></div></td></tr>`).join('')||'<tr><td colspan="8">Sin registros para los filtros seleccionados.</td></tr>';}
 function showApproved(id){
