@@ -21,19 +21,38 @@ function drawChart(id,type,data,options={}){if(!window.Chart)return;if(charts[id
 function render(){ $('cycle').value=db.cycle;const total=db.students.length,v=db.students.filter(s=>s.status==='Vigente');const ret=db.students.filter(s=>s.status==='Retención').length;const other=total-v.length-ret;const avg=v.length?v.reduce((a,s)=>a+advance(s),0)/v.length:0;
 $('kpis').innerHTML=[['Total',total],['Vigentes',v.length],['Retención',ret],['Otros estados',other],['Avance promedio',avg.toFixed(1)+'%']].map(([k,val])=>`<div class="card"><div class="text-sm text-slate-500">${k}</div><div class="text-3xl font-bold">${val}</div></div>`).join('');
 const cohorts=[...new Set(db.students.map(s=>s.cohort))].sort((a,b)=>{const pa=/^B(\d+)-(\d{4})$/.exec(a),pb=/^B(\d+)-(\d{4})$/.exec(b);return pa&&pb?(+pa[2]-+pb[2])||(+pa[1]-+pb[1]):a.localeCompare(b)});drawChart('cohortChart','bar',{labels:cohorts,datasets:STATUSES.map((status,i)=>({label:status,data:cohorts.map(c=>db.students.filter(s=>s.cohort===c&&s.status===status).length),backgroundColor:['#16a34a','#eab308','#64748b','#f97316','#dc2626'][i]}))},{scales:{x:{stacked:true},y:{stacked:true,beginAtZero:true}}});
-const bins=[0,0,0,0,0];v.forEach(s=>{const a=advance(s);bins[a===0?0:a<=25?1:a<=50?2:a<=75?3:4]++});drawChart('progressChart','doughnut',{labels:['0%','1–25%','26–50%','51–75%','76–100%'],datasets:[{data:bins,backgroundColor:['#94a3b8','#f59e0b','#3b82f6','#8b5cf6','#16a34a']}]});
+$('progressDetail').textContent=`De ${v.length} estudiantes vigentes, el avance promedio es ${avg.toFixed(1)}% de las 23 asignaturas. Los porcentajes de cada tramo representan la proporción de estudiantes vigentes, no créditos.`;
+const bins=[0,0,0,0,0];v.forEach(s=>{const a=advance(s);bins[a===0?0:a<=25?1:a<=50?2:a<=75?3:4]++});drawChart('progressChart','doughnut',{labels:['0%','1–25%','26–50%','51–75%','76–100%'],datasets:[{data:bins,backgroundColor:['#94a3b8','#f59e0b','#3b82f6','#8b5cf6','#16a34a']}]},{plugins:{tooltip:{callbacks:{label:context=>`${context.label}: ${context.raw} estudiantes (${v.length?(100*context.raw/v.length).toFixed(1):'0.0'}%)`}}}});
 drawChart('subjectChart','bar',{labels:SUBJECTS.map((s,i)=>`${i+1}. ${s[0]}`),datasets:[{label:'Alumnos cursando (NRC)',data:SUBJECTS.map((_,i)=>db.students.filter(s=>s.status==='Vigente'&&nrc(s.courses[i])).length),backgroundColor:'#2563eb'}]},{indexAxis:'y',scales:{y:{ticks:{autoSkip:false,font:{size:11}}},x:{beginAtZero:true,ticks:{precision:0},grace:'12%'}}});
 const statuses=$('filterStatus'),cohortFilter=$('filterCohort');const oldS=statuses.value,oldC=cohortFilter.value;statuses.innerHTML='<option value="">Todos los estados</option>'+STATUSES.map(s=>`<option>${esc(s)}</option>`).join('');cohortFilter.innerHTML='<option value="">Todas las cohortes</option>'+cohorts.map(s=>`<option>${esc(s)}</option>`).join('');statuses.value=oldS;cohortFilter.value=oldC;
 renderStudents();
 const last=db.lastCursantes;
-$('snapshotInfo').textContent=last?`Base: ${last.cycle} · ${last.ids.length} estudiantes que cursaban.`:'Sin base del bimestre anterior: registre una antes de proyectar.';
-const baseIds=new Set(last?.ids||[]);
-const pre={5:4,7:2,8:6,16:3,18:3}; // indices cero: Inglés II, Geofísica, GNSS, Teledetección, SIG Avanzado
+const base=last?.students||[];
+$('snapshotInfo').textContent=base.length?`Base registrada: ${last.cycle} · ${base.length} cursantes. Debe corresponder al bimestre inmediatamente anterior al período que se desea proyectar.`:'Sin fotografía histórica: registre los cursantes antes de cerrar el bimestre.';
+const pre={5:4,7:2,8:6,16:3,18:3};
+function projectedCount(i,optimistic){
+ return base.filter(old=>{
+  const current=db.students.find(s=>s.id===old.id);
+  if(!current||current.status!=='Vigente')return false;
+  // Use the latest known course states; the optimistic case assumes active NRC passes.
+  const states=current.courses.map((x,j)=>optimistic&&nrc(x)?'APR':x);
+  const target=states[i];
+  if(target!=='RPR'&&target!=='')return false;
+  const priorLevel=Math.max(0,...old.courses.map((x,j)=>nrc(x)?SUBJECTS[j][1]:0));
+  const nextLevel=Math.min(10,priorLevel+1);
+  if(SUBJECTS[i][1]!==nextLevel&&target!=='RPR')return false;
+  return pre[i]===undefined||states[pre[i]]==='APR';
+ }).length;
+}
 $('demandGrid').innerHTML=SUBJECTS.map(([name,bim,credits,banner],i)=>{
- const eligible=v.filter(s=>baseIds.has(s.id)&&(s.courses[i]===''||s.courses[i]==='RPR')&&(pre[i]===undefined||s.courses[pre[i]]==='APR'));
- return `<div class="border rounded-lg p-3"><div class="text-xs text-blue-700">B${bim} · ${esc(banner)} · ${credits} créditos</div><strong>${esc(name)}</strong><div class="text-xl font-bold">${last?eligible.length:'—'} potenciales</div>${pre[i]===undefined?'':`<div class="text-xs text-slate-500">Requiere APR: ${esc(SUBJECTS[pre[i]][0])}</div>`}</div>`;
+ const conservative=projectedCount(i,false),optimistic=projectedCount(i,true);
+ const secA=Math.ceil(conservative/50),secB=Math.ceil(optimistic/50);
+ return `<div class="border rounded-lg p-3"><div class="text-xs text-blue-700">B${bim} · ${esc(banner)} · ${credits} créditos</div><strong>${esc(name)}</strong>
+ <div class="mt-2 text-sm">Confirmado (solo APR): <b>${base.length?conservative:'—'} alumnos</b> · <b>${base.length?secA:'—'} secciones</b></div>
+ <div class="mt-1 text-sm text-indigo-800">Proyectado (NRC → APR): <b>${base.length?optimistic:'—'} alumnos</b> · <b>${base.length?secB:'—'} secciones</b></div>
+ <div class="text-xs text-slate-500 mt-2">Máximo 50 por sección. ${pre[i]===undefined?'':`Prerrequisito: ${esc(SUBJECTS[pre[i]][0])}.`}</div></div>`;
 }).join('');}
-function renderStudents(){const q=$('search').value.toLowerCase(),st=$('filterStatus').value,co=$('filterCohort').value,al=$('filterAlert').value;const rows=db.students.filter(s=>(s.name+' '+s.id+' '+s.personal+' '+s.institutional).toLowerCase().includes(q)&&(!st||s.status===st)&&(!co||s.cohort===co)&&(!al||(al==='rpr'?s.courses.includes('RPR'):s.status==='Vigente'&&!s.courses.some(nrc))));$('studentRows').innerHTML=rows.map(s=>`<tr><td>${esc(s.id)}</td><td>${esc(s.name)}</td><td>${esc(s.status)}</td><td>${esc(s.cohort)}</td><td>${apr(s)}</td><td>${advance(s).toFixed(1)}%</td><td><div class="flex gap-1 min-w-[240px]" title="Cantidad APR por bimestre de la malla">${Array.from({length:10},(_,b)=>{const n=SUBJECTS.reduce((a,sub,i)=>a+(sub[1]===b+1&&s.courses[i]==='APR'?1:0),0);return `<span class="text-center rounded text-xs px-1 ${n?'bg-green-200 text-green-900':'bg-slate-100 text-slate-500'}" title="Bimestre ${b+1}: ${n} aprobadas">${n}</span>`}).join('')}</div></td><td><div class="flex gap-1"><button class="btn viewProgress" data-id="${esc(s.id)}">Ver avance</button><button class="btn edit" data-id="${esc(s.id)}">Malla</button></div></td></tr>`).join('')||'<tr><td colspan="8">Sin registros para los filtros seleccionados.</td></tr>';}
+function renderStudents(){const q=$('search').value.toLowerCase(),st=$('filterStatus').value,co=$('filterCohort').value,al=$('filterAlert').value;const rows=db.students.filter(s=>(s.name+' '+s.id+' '+s.personal+' '+s.institutional).toLowerCase().includes(q)&&(!st||s.status===st)&&(!co||s.cohort===co)&&(!al||(al==='rpr'?s.courses.includes('RPR'):s.status==='Vigente'&&!s.courses.some(nrc))));$('studentRows').innerHTML=rows.map(s=>`<tr><td>${esc(s.id)}</td><td>${esc(s.name)}</td><td>${esc(s.status)}</td><td>${esc(s.cohort)}</td><td>${apr(s)}</td><td>${advance(s).toFixed(1)}%</td><td><div class="flex gap-1 min-w-[240px]" title="Cantidad APR por bimestre de la malla">${Array.from({length:10},(_,b)=>{const n=SUBJECTS.reduce((a,sub,i)=>a+(sub[1]===b+1&&s.courses[i]==='APR'?1:0),0);return `<span class="text-center rounded text-xs px-1 ${n?'bg-green-200 text-green-900':'bg-slate-100 text-slate-500'}" title="Bimestre ${b+1}: ${n} aprobadas">${n}</span>`}).join('')}</div></td><td><div class="flex gap-1"><button class="btn viewProgress" data-id="${esc(s.id)}">Ver y editar malla</button></div></td></tr>`).join('')||'<tr><td colspan="8">Sin registros para los filtros seleccionados.</td></tr>';}
 function showApproved(id){
  const s=db.students.find(x=>x.id===id);if(!s)return;
  $('studentDetailHint').textContent=`${s.name} · RUT ${s.id} · ${s.status} · Cohorte ${s.cohort} · ${apr(s)} de 23 asignaturas aprobadas (${advance(s).toFixed(1)}%). Los bimestres corresponden a la ubicación de cada asignatura en la malla, no a la fecha en que fue aprobada.`;
@@ -75,7 +94,7 @@ async function importFile(initial){const file=$('excel').files[0];if(!file)retur
  }catch(e){toast('Importación detenida: '+e.message)}}
 function exportExcel(){if(!window.XLSX)return toast('SheetJS no disponible.');const meta=[['BIMESTRE',...Array(8).fill(''),...SUBJECTS.map(s=>s[1])],['CREDITOS',...Array(8).fill(''),...SUBJECTS.map(s=>s[2])],['COD- BANNER',...Array(8).fill(''),...SUBJECTS.map(s=>s[3])]];const rows=[...meta,HEAD,...db.students.map((s,i)=>[i+1,s.id,s.name,s.personal,s.institutional,s.career,s.status,s.cohort,s.plan,...s.courses,s.cohort,apr(s),23-apr(s),advance(s)/100])];const ws=XLSX.utils.aoa_to_sheet(rows);const last=HEAD.length-1;for(let i=4;i<rows.length;i++){const address=XLSX.utils.encode_cell({r:i,c:last});ws[address]={t:'n',v:advance(db.students[i-4])/100,z:'0.00%'};}ws['!cols']=HEAD.map((x,i)=>({wch:i===2?35:i>=9&&i<32?27:19}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Avance Curricular');XLSX.writeFile(wb,`avance_curricular_${db.cycle}.xlsx`);}
 $('tabs').onclick=e=>{const b=e.target.closest('[data-tab]');if(!b)return;document.querySelectorAll('.view').forEach(v=>v.classList.toggle('hidden',v.id!==b.dataset.tab));document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t===b));};
-$('studentRows').onclick=e=>{const b=e.target.closest('button[data-id]');if(!b)return;if(b.classList.contains('edit'))openStudent(b.dataset.id);else if(b.classList.contains('viewProgress'))showApproved(b.dataset.id);};
+$('studentRows').onclick=e=>{const b=e.target.closest('button[data-id]');if(!b)return;if(b.classList.contains('edit'))openStudent(b.dataset.id);else if(b.classList.contains('viewProgress')){showApproved(b.dataset.id);openStudent(b.dataset.id);}};
 $('dismiss').onclick=()=>$('modal').close();
 $('cycle').onchange=e=>{if(!validCycle(e.target.value))return toast('Formato esperado B1-2027.');db.cycle=e.target.value;save()};
 $('close').onclick=()=>{
@@ -85,7 +104,12 @@ $('close').onclick=()=>{
  if(!confirm(`¿Cerrar ${db.cycle}? No se cambiarán estados curriculares.`))return;
  db.closures.push(db.cycle);save();toast('Bimestre cerrado sin modificar aprobaciones.');
 };
-$('snapshot').onclick=()=>{const ids=db.students.filter(s=>s.status==='Vigente'&&s.courses.some(nrc)).map(s=>s.id);if(!ids.length)return toast('No hay estudiantes vigentes con NRC para registrar.');if(!confirm(`Guardar ${ids.length} cursantes de ${db.cycle} como base para proyección posterior?`))return;db.lastCursantes={cycle:db.cycle,ids};save();toast('Base histórica registrada.');};
+$('snapshot').onclick=()=>{
+ const students=db.students.filter(s=>s.status==='Vigente'&&s.courses.some(nrc)).map(s=>({id:s.id,courses:[...s.courses]}));
+ if(!students.length)return toast('No hay estudiantes vigentes con NRC para registrar.');
+ if(!confirm(`Registrar ${students.length} cursantes de ${db.cycle} como fotografía del período? Reemplazará la fotografía anterior.`))return;
+ db.lastCursantes={cycle:db.cycle,students};save();toast('Fotografía curricular guardada.');
+};
 $('initial').onclick=()=>importFile(true);$('merge').onclick=()=>importFile(false);$('export').onclick=exportExcel;
 for(const id of ['search','filterStatus','filterCohort','filterAlert'])$(id).addEventListener('input',renderStudents);
 render();
