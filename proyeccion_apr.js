@@ -11,10 +11,8 @@
       if (status !== '' && status !== 'RPR') continue;
       const prereq = prerequisites[subjectIndex];
       if (prereq !== undefined && values[prereq] !== 'APR') continue;
-      const firstIncomplete = Array.from({length: 10}, (_, i) => i + 1)
-        .find(b => SUBJECTS.some((subject, i) => subject[1] === b && values[i] !== 'APR'));
       if (status === 'RPR') repeat++;
-      else if (SUBJECTS[subjectIndex][1] === firstIncomplete) regular++;
+      else regular++;
     }
     const total = regular + repeat;
     return {regular, repeat, total, sections: Math.ceil(total / 50)};
@@ -24,7 +22,7 @@
     if (!root) return;
     const section = root.closest('section');
     const paragraph = section && section.querySelector('p.text-sm');
-    if (paragraph) paragraph.textContent = 'Proyección conservadora según asignaturas aprobadas (APR), sin utilizar cohortes de ingreso. Se consideran asignaturas pendientes del primer bimestre incompleto de la malla y asignaturas RPR que cumplen sus prerrequisitos. Los NRC indican inscripciones vigentes, no aprobaciones. Máximo 50 alumnos por sección. Estimación preliminar.';
+    if (paragraph) paragraph.textContent = 'Proyección conservadora según asignaturas aprobadas (APR), sin utilizar cohortes de ingreso. Se consideran todas las asignaturas pendientes y RPR de cualquier bimestre de la malla, siempre que cumplan sus prerrequisitos APR. Cada estudiante se cuenta una sola vez por asignatura. Los NRC indican inscripciones vigentes, no aprobaciones. Máximo 50 alumnos por sección. Estimación preliminar.';
     const snapshot = document.getElementById('snapshot');
     if (snapshot) snapshot.hidden = true;
     const info = document.getElementById('snapshotInfo');
